@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Motherboard fans only: max or auto. Skips the ARCTIC controller.
+set -eu
+STATE=/run/llm-fans-saved
+
+usage() { echo "usage: llm-fans max|auto" >&2; exit 1; }
+[ $# -eq 1 ] || usage
+
+# hwmon devices that expose PWM enable controls, excluding the ARCTIC controller
+devices() {
+  for h in /sys/class/hwmon/hwmon*; do
+    [ "$(cat "$h/name" 2>/dev/null)" = arctic_fan ] && continue
+    ls "$h"/pwm[0-9]_enable >/dev/null 2>&1 && echo "$h"
+  done
+}
+
+case "$1" in
+  max)
+    : > "$STATE"
+    for h in $(devices); do
+      for p in "$h"/pwm[0-9]; do
+        e="${p}_enable"
+        [ -w "$e" ] || continue
+        echo "$e $(cat "$e")" >> "$STATE"
+        echo 1 > "$e"
+        echo 255 > "$p"
+      done
+    done
+    ;;
+  auto)
+    if [ ! -s "$STATE" ]; then
+      for h in $(devices); do
+        for e in "$h"/pwm[0-9]_enable; do echo 2 > "$e"; done
+      done
+    else
+      while read -r e v; do echo "$v" > "$e"; done < "$STATE"
+      rm -f "$STATE"
+    fi
+    ;;
+  *) usage ;;
+esac
